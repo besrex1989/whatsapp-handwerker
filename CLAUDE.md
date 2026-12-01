@@ -169,6 +169,9 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
   Fälligkeitsdatum für alle neuen Rechnungen, unabhängig vom Zielmonat
   (der steuert nur Texte und Doppel-Schutz). Ohne Angabe: gleicher Tag im
   Zielmonat, Zahlungsfrist in Tagen wie bei der Vorlage.
+  Die Felder wirken im Dashboard sofort, auch nach dem Laden der Vorschau
+  (`srApplyDates` rechnet mit `shifted_from` / `term_days` aus der
+  Vorschau nach derselben Regel wie `shiftedDates`).
 - Rechnungen mit Gruppen (`KbPositionSubposition`) lassen sich nicht in
   einem `POST /kb_invoice` anlegen: Rechnung ohne Positionen erstellen,
   dann Positionen einzeln (`/kb_position_*`, Kinder mit neuer `parent_id`).

@@ -191,16 +191,18 @@ export class ExistingCopies {
 export function shiftedDates(inv: any, src: MonthRef, dst: MonthRef, overrides: DateOverrides = {}) {
   const validFrom = String(inv.is_valid_from || "").slice(0, 10);
   const validTo = String(inv.is_valid_to || "").slice(0, 10);
-  // Festes Rechnungsdatum, sonst gleicher Tag im Zielmonat.
-  const newFrom = overrides.invoiceDate || (validFrom ? shiftIsoDate(validFrom, src, dst) : "");
-  // Festes Fälligkeitsdatum, sonst Zahlungsfrist in Tagen wie bei der
-  // Vorlage, gerechnet ab dem neuen Rechnungsdatum.
-  const newTo = overrides.dueDate ||
-    (newFrom && validFrom && validTo ? addDaysIso(newFrom, diffDaysIso(validFrom, validTo)) : "");
+  // Ohne feste Angabe: gleicher Tag im Zielmonat.
+  const shiftedFrom = validFrom ? shiftIsoDate(validFrom, src, dst) : "";
+  // Zahlungsfrist der Vorlage in Tagen (null, wenn sie kein Fälligkeitsdatum hat).
+  const termDays = validFrom && validTo ? diffDaysIso(validFrom, validTo) : null;
+  // Festes Rechnungsdatum, sonst das verschobene.
+  const newFrom = overrides.invoiceDate || shiftedFrom;
+  // Festes Fälligkeitsdatum, sonst Frist der Vorlage ab dem neuen Rechnungsdatum.
+  const newTo = overrides.dueDate || (newFrom && termDays !== null ? addDaysIso(newFrom, termDays) : "");
   // Nur möglich, wenn «Zahlbar bis» fest gesetzt ist, das Rechnungsdatum
   // aber aus der Vorlage kommt.
   const error = newFrom && newTo && newTo < newFrom ? "«Zahlbar bis» liegt vor dem Rechnungsdatum." : "";
-  return { validFrom, validTo, newFrom, newTo, error };
+  return { validFrom, validTo, newFrom, newTo, shiftedFrom, termDays, error };
 }
 
 // ---------- Vorschau ----------
@@ -257,6 +259,12 @@ export function buildPreview(
     target_month: monthKey(dst),
     valid_from: { old: dates.validFrom, new: dates.newFrom },
     valid_to: { old: dates.validTo, new: dates.newTo },
+    // Grundlage, damit das Dashboard die Daten sofort neu rechnen kann,
+    // wenn der User Rechnungsdatum / «Zahlbar bis» nach dem Laden ändert
+    // (gleiche Regel wie shiftedDates; der Server rechnet beim Erstellen
+    // ohnehin selbst).
+    shifted_from: dates.shiftedFrom,
+    term_days: dates.termDays,
     title,
     header,
     footer,
