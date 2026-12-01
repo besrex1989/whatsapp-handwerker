@@ -279,6 +279,10 @@ test("Feste Daten: Rechnungsdatum und Zahlbar bis", () => {
   assert.equal(buildPreview(source, "X", OKT, JAN27, null, early).date_error, "«Zahlbar bis» liegt vor dem Rechnungsdatum.");
   assert.throws(() => planNewInvoice(source, OKT, JAN27, early), UnsupportedInvoiceError);
   assert.equal(buildPreview(source, "X", OKT, JAN27, null, both).date_error, "");
+  // Grundlage fürs Dashboard: verschobenes Datum und Frist, unabhängig von festen Daten
+  const pv = buildPreview(source, "X", OKT, JAN27, null, both);
+  assert.deepEqual([pv.shifted_from, pv.term_days], ["2027-01-01", 9]);
+  assert.equal(buildPreview({ ...source, is_valid_to: null }, "X", OKT, JAN27, null).term_days, null);
   assert.deepEqual(buildPreview(source, "X", OKT, JAN27, null, both).valid_from, { old: "2026-10-01", new: "2026-12-20" });
 
   for (const bad of [
