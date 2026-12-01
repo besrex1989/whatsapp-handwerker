@@ -252,6 +252,19 @@
   white-space: normal;
 }
 
+/* Häkchen eines Entwurfs: wählt zum Stellen (nicht zum Erstellen) aus. */
+.sr-check-issue {
+  accent-color: #2563eb;
+  outline: 2px solid #bfdbfe;
+  outline-offset: 1px;
+  border-radius: 3px;
+}
+
+.sr-issue-block {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 .sr-check:disabled {
   cursor: default;
   opacity: 0.4;

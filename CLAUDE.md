@@ -154,7 +154,10 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
   gleiche Regel wie das Gate im `whatsapp-webhook`), sonst 402 mit
   `error_code: "subscription_required"`.
 - `bexio-recurring-preview` liest nur. `bexio-recurring-create` legt
-  Entwürfe an (nie stellen/versenden). Gemeinsame Logik in
+  Entwürfe an (nie stellen/versenden). `bexio-recurring-issue` stellt
+  Entwürfe (Bexio `issue`, verbucht die Rechnung) — nur solche mit
+  `whatsbill-serie`-Kennzeichnung, nie versenden. Entwürfe sind im
+  Dashboard standardmässig nicht zum Stellen gewählt. Gemeinsame Logik in
   `_shared/bexio-recurring.ts` (Deno) und `_shared/recurring-invoice.ts` /
   `_shared/month-shift.ts` (rein, mit Node-Tests:
   `node --test supabase/functions/_shared/*.test.ts`).

@@ -276,6 +276,8 @@ export function buildPreview(
       ? {
         id: existingCopy.id,
         document_nr: existingCopy.document_nr || "",
+        // status_id 7 = Entwurf → kann über bexio-recurring-issue gestellt werden.
+        status_id: existingCopy.kb_item_status_id ?? null,
         status: STATUS_LABELS[existingCopy.kb_item_status_id] || "",
       }
       : null,

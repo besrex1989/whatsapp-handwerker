@@ -174,7 +174,7 @@ test("Vorschau enthält bereits erstellte Kopie", () => {
   assert.equal(a.already_created, null);
   assert.equal(a.text_changed, true);
   const b = buildPreview(source, "Axhi GmbH", OKT, JAN27, { id: 100, document_nr: "RE-00401", kb_item_status_id: 7 });
-  assert.deepEqual(b.already_created, { id: 100, document_nr: "RE-00401", status: "Entwurf" });
+  assert.deepEqual(b.already_created, { id: 100, document_nr: "RE-00401", status_id: 7, status: "Entwurf" });
 });
 
 test("totalsMatch", () => {
