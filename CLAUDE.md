@@ -162,6 +162,10 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
   Rechnungsdatum). `target_month` ist der Zielmonat für ALLE gewählten
   Rechnungen (Okt- und Nov-Vorlagen landen beide im Zielmonat) und darf
   nicht im Zeitraum liegen.
+- Freiwillig: `invoice_date` / `due_date` setzen ein festes Rechnungs- bzw.
+  Fälligkeitsdatum für alle neuen Rechnungen, unabhängig vom Zielmonat
+  (der steuert nur Texte und Doppel-Schutz). Ohne Angabe: gleicher Tag im
+  Zielmonat, Zahlungsfrist in Tagen wie bei der Vorlage.
 - Rechnungen mit Gruppen (`KbPositionSubposition`) lassen sich nicht in
   einem `POST /kb_invoice` anlegen: Rechnung ohne Positionen erstellen,
   dann Positionen einzeln (`/kb_position_*`, Kinder mit neuer `parent_id`).

@@ -174,6 +174,9 @@ function srRenderInvoice(inv) {
   if (inv.total_warning) {
     badge += '<span class="sr-badge">Total weicht ab: ' + srEscape(srFormatAmount(inv.total_warning)) + "</span>";
   }
+  if (inv.date_error && !inv.already_created) {
+    badge += '<span class="sr-badge error">' + srEscape(inv.date_error) + "</span>";
+  }
   if (inv.create_error) {
     badge += '<span class="sr-badge error">Fehler: ' + srEscape(inv.create_error) + "</span>";
   }
@@ -216,7 +219,7 @@ function srRenderInvoice(inv) {
     "<summary>" +
     '<input type="checkbox" class="sr-check" aria-label="Rechnung auswählen" data-id="' + srEscape(inv.id) + '"' +
     (_srSelected[inv.id] ? " checked" : "") +
-    (inv.already_created || _srCreating ? " disabled" : "") +
+    (inv.already_created || inv.date_error || _srCreating ? " disabled" : "") +
     ' onclick="event.stopPropagation()" onchange="srToggle(this)">' +
     '<div class="sr-item-contact">' + srEscape(inv.contact_name) +
     '<div class="sr-item-nr">Vorlage ' + srEscape(inv.document_nr) +
@@ -317,6 +320,21 @@ function srRender() {
     notes.push("Bei " + ignoredInvoices + " Rechnung(en) werden Positionen aus der Bexio-Zeiterfassung ausgelassen. " +
       "Die übrige Rechnung wird kopiert; die Stunden verrechnen Sie im Entwurf in Bexio.");
   }
+  if (data.invoice_date || data.due_date) {
+    var fixed = [];
+    if (data.invoice_date) fixed.push("Rechnungsdatum " + srFormatDate(data.invoice_date));
+    if (data.due_date) fixed.push("zahlbar bis " + srFormatDate(data.due_date));
+    notes.push("Festes Datum für alle Rechnungen: " + fixed.join(", ") + "." +
+      (data.invoice_date && !data.due_date ? " Die Zahlungsfrist in Tagen wird aus der jeweiligen Vorlage übernommen." : ""));
+  }
+  var dateErrors = 0;
+  for (var de = 0; de < data.invoices.length; de++) {
+    if (data.invoices[de].date_error && !data.invoices[de].already_created) dateErrors++;
+  }
+  if (dateErrors > 0) {
+    notes.push("Bei " + dateErrors + " Rechnung(en) läge «Zahlbar bis» vor dem Rechnungsdatum. " +
+      "Diese können nicht gewählt werden – bitte auch ein Rechnungsdatum angeben oder «Zahlbar bis» anpassen.");
+  }
   var doneCount = 0;
   for (var a = 0; a < data.invoices.length; a++) if (data.invoices[a].already_created) doneCount++;
   if (doneCount > 0) {
@@ -395,7 +413,7 @@ function srApplySelection(fn) {
   for (var i = 0; i < _srData.invoices.length; i++) {
     var inv = _srData.invoices[i];
     // Bereits erstellte Rechnungen sind nie wählbar.
-    _srSelected[inv.id] = inv.already_created ? false : fn(inv);
+    _srSelected[inv.id] = inv.already_created || inv.date_error ? false : fn(inv);
   }
   var boxes = document.querySelectorAll(".sr-check");
   for (var j = 0; j < boxes.length; j++) {
@@ -448,7 +466,7 @@ async function srCreateSelected() {
   var ids = [];
   for (var i = 0; i < _srData.invoices.length; i++) {
     var inv = _srData.invoices[i];
-    if (_srSelected[inv.id] && !inv.already_created) ids.push(inv.id);
+    if (_srSelected[inv.id] && !inv.already_created && !inv.date_error) ids.push(inv.id);
   }
   if (ids.length === 0) return;
 
@@ -483,6 +501,10 @@ async function srCreateSelected() {
           source_from: _srData.source_from,
           source_to: _srData.source_to,
           target_month: _srData.target_month,
+          // Dieselben festen Daten wie in der Vorschau (vom Server bestätigt),
+          // nicht der aktuelle Inhalt der Eingabefelder.
+          invoice_date: _srData.invoice_date || null,
+          due_date: _srData.due_date || null,
           invoice_ids: batch,
         }),
       });
@@ -545,6 +567,8 @@ async function loadRecurringPreview() {
   var sourceFrom = document.getElementById("sr-source-from").value;
   var sourceTo = document.getElementById("sr-source-to").value;
   var targetMonth = document.getElementById("sr-target-month").value;
+  var invoiceDate = document.getElementById("sr-invoice-date").value;
+  var dueDate = document.getElementById("sr-due-date").value;
   var btn = document.getElementById("sr-load-btn");
 
   if (_srCreating) return;
@@ -562,6 +586,10 @@ async function loadRecurringPreview() {
   }
   if (srTargetInRange(sourceFrom.slice(0, 7), sourceTo.slice(0, 7), targetMonth)) {
     srShowMessage("Der Zielmonat darf nicht im Vorlage-Zeitraum liegen.", true);
+    return;
+  }
+  if (invoiceDate && dueDate && dueDate < invoiceDate) {
+    srShowMessage("«Zahlbar bis» liegt vor dem Rechnungsdatum.", true);
     return;
   }
 
@@ -596,6 +624,8 @@ async function loadRecurringPreview() {
         source_from: sourceFrom,
         source_to: sourceTo,
         target_month: targetMonth,
+        invoice_date: invoiceDate || null,
+        due_date: dueDate || null,
       }),
     });
 
@@ -612,7 +642,7 @@ async function loadRecurringPreview() {
     _srData.multi_month = data.source_from.slice(0, 7) !== data.source_to.slice(0, 7);
     _srSelected = {};
     for (var k = 0; k < data.invoices.length; k++) {
-      _srSelected[data.invoices[k].id] = !data.invoices[k].already_created;
+      _srSelected[data.invoices[k].id] = !data.invoices[k].already_created && !data.invoices[k].date_error;
     }
     srRender();
   } catch (err) {

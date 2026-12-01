@@ -23,6 +23,10 @@
   flex-wrap: wrap;
 }
 
+.sr-controls-dates {
+  margin-top: 14px;
+}
+
 .sr-field {
   display: flex;
   flex-direction: column;
