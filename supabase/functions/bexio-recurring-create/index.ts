@@ -154,7 +154,7 @@ serve(async (req) => {
           throw new Error("Vorlage ist storniert.");
         }
 
-        const plan = planNewInvoice(source, months.src, months.dst);
+        const plan = planNewInvoice(source, months.src, months.dst, range);
         let created = await bexio(token, "/kb_invoice", {
           method: "POST",
           body: JSON.stringify(plan.payload),

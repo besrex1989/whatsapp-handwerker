@@ -58,7 +58,17 @@ export function monthRange(ref: MonthRef): { from: string; to: string } {
 // die übrigen wurden um gleich viele Monate verschoben. Das führte in der
 // Praxis zu falschen Monaten, wenn das Von-Datum nicht passte.)
 
-export interface SeriesRange {
+// Freiwillige feste Daten für alle neuen Rechnungen. Unabhängig vom
+// Zielmonat (der steuert nur die Texte und den Doppel-Schutz): So lassen
+// sich z. B. Rechnungen für Jan–Mär schon auf den 20.12. datieren.
+// Ohne Angabe: gleicher Tag im Zielmonat, Zahlungsfrist in Tagen wie bei
+// der Vorlage.
+export interface DateOverrides {
+  invoiceDate?: string; // JJJJ-MM-TT → is_valid_from
+  dueDate?: string; // JJJJ-MM-TT → is_valid_to
+}
+
+export interface SeriesRange extends DateOverrides {
   from: string; // JJJJ-MM-TT
   to: string; // JJJJ-MM-TT
   target: MonthRef;
@@ -99,7 +109,28 @@ export function parseSeriesRequest(body: any): SeriesRange | { error: string } {
   if (monthDelta(first, target) >= 0 && monthDelta(target, last) >= 0) {
     return { error: "Der Zielmonat darf nicht im Vorlage-Zeitraum liegen." };
   }
-  return { from, to, target };
+  const range: SeriesRange = { from, to, target };
+
+  // Freiwillig: festes Rechnungsdatum / Fälligkeitsdatum. Leer = nicht gesetzt.
+  const invoiceDate = body?.invoice_date;
+  const dueDate = body?.due_date;
+  if (invoiceDate !== undefined && invoiceDate !== null && invoiceDate !== "") {
+    if (!isPlausibleDate(invoiceDate)) return { error: "invoice_date im Format JJJJ-MM-TT angeben." };
+    range.invoiceDate = invoiceDate;
+  }
+  if (dueDate !== undefined && dueDate !== null && dueDate !== "") {
+    if (!isPlausibleDate(dueDate)) return { error: "due_date im Format JJJJ-MM-TT angeben." };
+    range.dueDate = dueDate;
+  }
+  if (range.invoiceDate && range.dueDate && range.dueDate < range.invoiceDate) {
+    return { error: "«Zahlbar bis» liegt vor dem Rechnungsdatum." };
+  }
+  return range;
+}
+
+// Gültiges Datum in einem vernünftigen Bereich (Tippfehler wie 0026 abfangen).
+function isPlausibleDate(s: unknown): s is string {
+  return isIsoDate(s) && s >= "2000-01-01" && s <= "2100-12-31";
 }
 
 export function isInRange(inv: any, range: SeriesRange): boolean {
@@ -157,13 +188,19 @@ export class ExistingCopies {
 
 // ---------- Daten ----------
 
-export function shiftedDates(inv: any, src: MonthRef, dst: MonthRef) {
+export function shiftedDates(inv: any, src: MonthRef, dst: MonthRef, overrides: DateOverrides = {}) {
   const validFrom = String(inv.is_valid_from || "").slice(0, 10);
   const validTo = String(inv.is_valid_to || "").slice(0, 10);
-  const newFrom = validFrom ? shiftIsoDate(validFrom, src, dst) : "";
-  // Zahlungsfrist in Tagen bleibt gleich.
-  const newTo = validFrom && validTo ? addDaysIso(newFrom, diffDaysIso(validFrom, validTo)) : "";
-  return { validFrom, validTo, newFrom, newTo };
+  // Festes Rechnungsdatum, sonst gleicher Tag im Zielmonat.
+  const newFrom = overrides.invoiceDate || (validFrom ? shiftIsoDate(validFrom, src, dst) : "");
+  // Festes Fälligkeitsdatum, sonst Zahlungsfrist in Tagen wie bei der
+  // Vorlage, gerechnet ab dem neuen Rechnungsdatum.
+  const newTo = overrides.dueDate ||
+    (newFrom && validFrom && validTo ? addDaysIso(newFrom, diffDaysIso(validFrom, validTo)) : "");
+  // Nur möglich, wenn «Zahlbar bis» fest gesetzt ist, das Rechnungsdatum
+  // aber aus der Vorlage kommt.
+  const error = newFrom && newTo && newTo < newFrom ? "«Zahlbar bis» liegt vor dem Rechnungsdatum." : "";
+  return { validFrom, validTo, newFrom, newTo, error };
 }
 
 // ---------- Vorschau ----------
@@ -178,6 +215,7 @@ export function buildPreview(
   src: MonthRef,
   dst: MonthRef,
   existingCopy: any | null,
+  overrides: DateOverrides = {},
 ) {
   const title = pair(inv.title || "", shiftMonthText(inv.title, src, dst));
   const header = pair(inv.header || "", shiftMonthText(inv.header, src, dst));
@@ -202,7 +240,7 @@ export function buildPreview(
       };
     });
 
-  const dates = shiftedDates(inv, src, dst);
+  const dates = shiftedDates(inv, src, dst, overrides);
   const textChanged = title.changed || header.changed || footer.changed ||
     positions.some((p: any) => p.text.changed);
 
@@ -222,6 +260,7 @@ export function buildPreview(
     title,
     header,
     footer,
+    date_error: dates.error,
     positions,
     ignored_positions: ignoredCount,
     text_changed: textChanged,
@@ -368,9 +407,15 @@ export interface NewInvoicePlan {
 
 // Plan für die neue Rechnung. Ohne document_nr (Bexio nummeriert selbst)
 // und ohne Status → Bexio legt einen Entwurf an.
-export function planNewInvoice(inv: any, src: MonthRef, dst: MonthRef): NewInvoicePlan {
-  const dates = shiftedDates(inv, src, dst);
+export function planNewInvoice(
+  inv: any,
+  src: MonthRef,
+  dst: MonthRef,
+  overrides: DateOverrides = {},
+): NewInvoicePlan {
+  const dates = shiftedDates(inv, src, dst, overrides);
   if (!dates.newFrom) throw new UnsupportedInvoiceError("Vorlage hat kein Rechnungsdatum.");
+  if (dates.error) throw new UnsupportedInvoiceError(dates.error);
 
   const payload: Record<string, unknown> = {
     title: shiftMonthText(inv.title, src, dst),

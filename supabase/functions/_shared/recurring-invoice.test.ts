@@ -247,3 +247,46 @@ test("Zeiterfassung: KbPositionMonitoring wird ausgelassen, Rest kopiert", () =>
     ["KbPositionMonitoring", true, ""],
   ]);
 });
+
+test("Feste Daten: Rechnungsdatum und Zahlbar bis", () => {
+  const base = { source_from: "2026-10-01", source_to: "2026-10-31", target_month: "2027-01" };
+  // ohne Angabe: wie bisher (01.10.–10.10. → 01.01.–10.01.)
+  const none: any = parseSeriesRequest({ ...base, invoice_date: "", due_date: null });
+  assert.equal(none.invoiceDate, undefined);
+  assert.equal(none.dueDate, undefined);
+  let p: any = planNewInvoice(source, OKT, JAN27, none).payload;
+  assert.deepEqual([p.is_valid_from, p.is_valid_to], ["2027-01-01", "2027-01-10"]);
+
+  // nur Rechnungsdatum: Frist der Vorlage (9 Tage) ab neuem Datum; Text bleibt Zielmonat
+  const onlyDate: any = parseSeriesRequest({ ...base, invoice_date: "2026-12-20" });
+  p = planNewInvoice(source, OKT, JAN27, onlyDate).payload;
+  assert.deepEqual([p.is_valid_from, p.is_valid_to], ["2026-12-20", "2026-12-29"]);
+  assert.equal(p.title, "Treuhanddienstleistungen Jan-Mär 2027");
+  assert.equal(p.api_reference, "whatsbill-serie:42:2027-01");
+
+  // beide fest
+  const both: any = parseSeriesRequest({ ...base, invoice_date: "2026-12-20", due_date: "2027-01-31" });
+  p = planNewInvoice(source, OKT, JAN27, both).payload;
+  assert.deepEqual([p.is_valid_from, p.is_valid_to], ["2026-12-20", "2027-01-31"]);
+
+  // nur Zahlbar bis: Rechnungsdatum aus der Vorlage (01.01.2027)
+  const onlyDue: any = parseSeriesRequest({ ...base, due_date: "2027-02-15" });
+  p = planNewInvoice(source, OKT, JAN27, onlyDue).payload;
+  assert.deepEqual([p.is_valid_from, p.is_valid_to], ["2027-01-01", "2027-02-15"]);
+
+  // Zahlbar bis vor dem (berechneten) Rechnungsdatum → Vorschau meldet, Erstellen lehnt ab
+  const early: any = parseSeriesRequest({ ...base, due_date: "2026-12-31" });
+  assert.equal(buildPreview(source, "X", OKT, JAN27, null, early).date_error, "«Zahlbar bis» liegt vor dem Rechnungsdatum.");
+  assert.throws(() => planNewInvoice(source, OKT, JAN27, early), UnsupportedInvoiceError);
+  assert.equal(buildPreview(source, "X", OKT, JAN27, null, both).date_error, "");
+  assert.deepEqual(buildPreview(source, "X", OKT, JAN27, null, both).valid_from, { old: "2026-10-01", new: "2026-12-20" });
+
+  for (const bad of [
+    { ...base, invoice_date: "20.12.2026" },
+    { ...base, due_date: "2026-02-30" },
+    { ...base, invoice_date: "0026-12-20" },
+    { ...base, invoice_date: "2026-12-20", due_date: "2026-12-19" },
+  ]) {
+    assert.ok("error" in (parseSeriesRequest(bad) as any), JSON.stringify(bad));
+  }
+});

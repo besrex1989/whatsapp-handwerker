@@ -119,6 +119,7 @@ serve(async (req) => {
           months.src,
           months.dst,
           existing.get(inv.id, months.dst),
+          range,
         );
       })
       .sort((a: any, b: any) =>
@@ -151,6 +152,10 @@ serve(async (req) => {
       source_from: range.from,
       source_to: range.to,
       target_month: body.target_month,
+      // Feste Daten, wie sie verstanden wurden (null = nicht gesetzt). Das
+      // Dashboard schickt genau diese Werte beim Erstellen wieder mit.
+      invoice_date: range.invoiceDate || null,
+      due_date: range.dueDate || null,
       invoices,
       diagnostics: {
         list_total: listResult.invoices.length,
