@@ -218,7 +218,7 @@ function srRenderInvoice(inv) {
   return '<details class="sr-item' + (inv.text_changed ? "" : " unchanged") + '">' +
     "<summary>" +
     '<input type="checkbox" class="sr-check" aria-label="Rechnung auswählen" data-id="' + srEscape(inv.id) + '"' +
-    (_srSelected[inv.id] ? " checked" : "") +
+    (_srSelected[inv.id] && !inv.date_error ? " checked" : "") +
     (inv.already_created || inv.date_error || _srCreating ? " disabled" : "") +
     ' onclick="event.stopPropagation()" onchange="srToggle(this)">' +
     '<div class="sr-item-contact">' + srEscape(inv.contact_name) +
@@ -389,7 +389,7 @@ function srUpdateSelectionInfo() {
   var count = 0, sum = 0;
   for (var i = 0; i < _srData.invoices.length; i++) {
     var inv = _srData.invoices[i];
-    if (_srSelected[inv.id]) { count++; sum += Number(inv.total) || 0; }
+    if (_srSelected[inv.id] && !inv.date_error) { count++; sum += Number(inv.total) || 0; }
   }
   var infoEl = document.getElementById("sr-selection-info");
   if (infoEl) {
@@ -399,7 +399,7 @@ function srUpdateSelectionInfo() {
   if (btn) {
     btn.textContent = _srCreating ? "Wird erstellt …"
       : count === 1 ? "1 Rechnung in Bexio erstellen" : count + " Rechnungen in Bexio erstellen";
-    btn.disabled = _srCreating || count === 0;
+    btn.disabled = _srCreating || count === 0 || !!_srData.dates_invalid;
   }
 }
 
@@ -462,6 +462,12 @@ function srFindInvoice(id) {
 // fehlenden (Doppel-Schutz auf dem Server).
 async function srCreateSelected() {
   if (!_srData || _srCreating) return;
+  // Die Felder gelten so, wie sie jetzt dastehen.
+  if (!srApplyDates()) {
+    srRender();
+    srShowMessage("«Zahlbar bis» liegt vor dem Rechnungsdatum.", true);
+    return;
+  }
 
   var ids = [];
   for (var i = 0; i < _srData.invoices.length; i++) {
@@ -473,6 +479,8 @@ async function srCreateSelected() {
   var targetLabel = "für " + srMonthLabel(_srData.target_month);
   var question = (ids.length === 1 ? "1 Rechnung" : ids.length + " Rechnungen") +
     " " + targetLabel + " als Entwurf in Bexio erstellen?";
+  if (_srData.invoice_date) question += "\nRechnungsdatum: " + srFormatDate(_srData.invoice_date);
+  if (_srData.due_date) question += "\nZahlbar bis: " + srFormatDate(_srData.due_date);
   if (!confirm(question)) return;
 
   _srCreating = true;
@@ -501,8 +509,7 @@ async function srCreateSelected() {
           source_from: _srData.source_from,
           source_to: _srData.source_to,
           target_month: _srData.target_month,
-          // Dieselben festen Daten wie in der Vorschau (vom Server bestätigt),
-          // nicht der aktuelle Inhalt der Eingabefelder.
+          // Feste Daten laut Eingabefeldern (srApplyDates hält sie aktuell).
           invoice_date: _srData.invoice_date || null,
           due_date: _srData.due_date || null,
           invoice_ids: batch,
@@ -561,6 +568,52 @@ async function srCreateSelected() {
   if (failed > 0) parts.push(failed + " konnten nicht erstellt werden (siehe rote Markierung in der Liste).");
   if (fatal) parts.push("Abgebrochen: " + fatal + " Bereits erstellte Rechnungen bleiben bestehen; ein erneuter Klick erstellt nur die fehlenden.");
   srShowMessage(parts.join(" "), failed > 0 || !!fatal);
+}
+
+// "2026-12-01" + 9 Tage → "2026-12-10" (UTC, ohne Zeitzonen-Effekte)
+function srAddDays(iso, days) {
+  var d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+// Wendet die Felder «Rechnungsdatum» / «Zahlbar bis» auf die geladene
+// Vorschau an. Gleiche Regel wie auf dem Server (shiftedDates):
+//   Rechnungsdatum = festes Datum, sonst gleicher Tag im Zielmonat
+//   Zahlbar bis    = festes Datum, sonst Rechnungsdatum + Frist der Vorlage
+// Liefert false, wenn die Eingabe ungültig ist.
+function srApplyDates() {
+  if (!_srData) return true;
+  var invoiceDate = document.getElementById("sr-invoice-date").value || "";
+  var dueDate = document.getElementById("sr-due-date").value || "";
+  var invalid = !!(invoiceDate && dueDate && dueDate < invoiceDate);
+
+  _srData.invoice_date = invoiceDate || null;
+  _srData.due_date = dueDate || null;
+  _srData.dates_invalid = invalid;
+
+  for (var i = 0; i < _srData.invoices.length; i++) {
+    var inv = _srData.invoices[i];
+    // Ältere Server-Antwort ohne Grundlage: nichts neu rechnen.
+    if (inv.shifted_from === undefined) continue;
+    var newFrom = invoiceDate || inv.shifted_from || "";
+    var newTo = dueDate || (newFrom && inv.term_days != null ? srAddDays(newFrom, inv.term_days) : "");
+    inv.valid_from["new"] = newFrom;
+    inv.valid_to["new"] = newTo;
+    // Die Auswahl bleibt erhalten: eine Rechnung mit Datumsfehler ist nur
+    // vorübergehend gesperrt und zählt wieder, sobald das Datum stimmt.
+    inv.date_error = newFrom && newTo && newTo < newFrom ? "«Zahlbar bis» liegt vor dem Rechnungsdatum." : "";
+  }
+  return !invalid;
+}
+
+// Rechnungsdatum oder «Zahlbar bis» wurde geändert: Vorschau sofort
+// nachführen, damit erstellt wird, was in den Feldern steht.
+function srDatesChanged() {
+  if (!_srData || _srCreating) return;
+  var ok = srApplyDates();
+  srRender();
+  srShowMessage(ok ? "" : "«Zahlbar bis» liegt vor dem Rechnungsdatum.", !ok);
 }
 
 async function loadRecurringPreview() {
@@ -638,6 +691,8 @@ async function loadRecurringPreview() {
 
     srShowMessage("", false);
     _srData = data;
+    // Felder können sich während des Ladens geändert haben → nachführen.
+    srApplyDates();
     // Mehrere Vorlagemonate → pro Rechnung anzeigen, welcher Monat zu welchem wird.
     _srData.multi_month = data.source_from.slice(0, 7) !== data.source_to.slice(0, 7);
     _srSelected = {};
