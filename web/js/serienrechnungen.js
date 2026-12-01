@@ -14,6 +14,21 @@ var _srSelected = {};
 // Läuft gerade ein Erstell-Vorgang? Sperrt Knöpfe und Häkchen.
 var _srCreating = false;
 
+// Stellen von Entwürfen: Auswahl (Vorlage-ID → true/false) und Sperre.
+// Entwürfe sind standardmässig NICHT gewählt — Stellen verbucht die
+// Rechnung in Bexio und soll eine bewusste Entscheidung sein.
+var _srIssueSelected = {};
+var _srIssuing = false;
+
+// Bexio-Status «Entwurf».
+var SR_STATUS_DRAFT = 7;
+
+// Ist die neue Rechnung zu dieser Vorlage ein Entwurf, der gestellt werden kann?
+function srIsDraft(inv) {
+  return !!(inv.already_created && inv.already_created.id &&
+    Number(inv.already_created.status_id) === SR_STATUS_DRAFT);
+}
+
 // Rechnungen pro Aufruf von bexio-recurring-create (Server-Limit: 10).
 var SR_BATCH_SIZE = 5;
 
@@ -161,7 +176,7 @@ function srRenderInvoice(inv) {
   var badge = inv.text_changed ? "" : '<span class="sr-badge">Kein Monat erkannt</span>';
   if (inv.already_created) {
     badge += '<span class="sr-badge done">' +
-      (inv.just_created ? "Erstellt" : "Bereits erstellt") +
+      (inv.just_issued ? "Gestellt" : inv.just_created ? "Erstellt" : "Bereits erstellt") +
       (inv.already_created.document_nr ? ": " + srEscape(inv.already_created.document_nr) : "") +
       (inv.already_created.status ? " (" + srEscape(inv.already_created.status) + ")" : "") + "</span>";
   }
@@ -173,6 +188,9 @@ function srRenderInvoice(inv) {
   }
   if (inv.total_warning) {
     badge += '<span class="sr-badge">Total weicht ab: ' + srEscape(srFormatAmount(inv.total_warning)) + "</span>";
+  }
+  if (inv.issue_error) {
+    badge += '<span class="sr-badge error">Stellen fehlgeschlagen: ' + srEscape(inv.issue_error) + "</span>";
   }
   if (inv.date_error && !inv.already_created) {
     badge += '<span class="sr-badge error">' + srEscape(inv.date_error) + "</span>";
@@ -217,10 +235,17 @@ function srRenderInvoice(inv) {
 
   return '<details class="sr-item' + (inv.text_changed ? "" : " unchanged") + '">' +
     "<summary>" +
-    '<input type="checkbox" class="sr-check" aria-label="Rechnung auswählen" data-id="' + srEscape(inv.id) + '"' +
-    (_srSelected[inv.id] ? " checked" : "") +
-    (inv.already_created || inv.date_error || _srCreating ? " disabled" : "") +
-    ' onclick="event.stopPropagation()" onchange="srToggle(this)">' +
+    (srIsDraft(inv)
+      // Entwurf: das Häkchen wählt ihn zum Stellen aus.
+      ? '<input type="checkbox" class="sr-check sr-check-issue" aria-label="Entwurf zum Stellen auswählen"' +
+        ' title="Entwurf zum Stellen auswählen" data-mode="issue" data-id="' + srEscape(inv.id) + '"' +
+        (_srIssueSelected[inv.id] ? " checked" : "") +
+        (_srCreating || _srIssuing ? " disabled" : "") +
+        ' onclick="event.stopPropagation()" onchange="srToggle(this)">'
+      : '<input type="checkbox" class="sr-check" aria-label="Rechnung auswählen" data-id="' + srEscape(inv.id) + '"' +
+        (_srSelected[inv.id] ? " checked" : "") +
+        (inv.already_created || inv.date_error || _srCreating || _srIssuing ? " disabled" : "") +
+        ' onclick="event.stopPropagation()" onchange="srToggle(this)">') +
     '<div class="sr-item-contact">' + srEscape(inv.contact_name) +
     '<div class="sr-item-nr">Vorlage ' + srEscape(inv.document_nr) +
     (inv.status ? " · " + srEscape(inv.status) : "") +
@@ -362,6 +387,19 @@ function srRender() {
     '<button id="sr-create-btn" class="btn btn-primary" onclick="srCreateSelected()">In Bexio erstellen</button>' +
     '<span class="help-text" style="margin-top: 0;">Legt Entwürfe in Bexio an. Gestellt und versendet wird nichts.</span>' +
     "</div>";
+  var draftCount = 0;
+  for (var dc = 0; dc < data.invoices.length; dc++) if (srIsDraft(data.invoices[dc])) draftCount++;
+  if (draftCount > 0) {
+    html += '<div class="sr-summary-actions sr-issue-block">' +
+      '<span id="sr-issue-info" class="sr-selection-info"></span>' +
+      '<button class="btn btn-outline sr-btn-small" onclick="srSelectDrafts(true)">Alle Entwürfe</button>' +
+      '<button class="btn btn-outline sr-btn-small" onclick="srSelectDrafts(false)">Keine</button>' +
+      "</div>";
+    html += '<div class="sr-summary-actions">' +
+      '<button id="sr-issue-btn" class="btn btn-outline" onclick="srIssueSelected()">Entwürfe stellen</button>' +
+      '<span class="help-text" style="margin-top: 0;">Stellt die gewählten Entwürfe in Bexio (sie werden verbucht). Versendet wird nichts.</span>' +
+      "</div>";
+  }
   if (s.text_unchanged > 0) {
     html += '<div class="sr-summary-actions"><label class="sr-filter">' +
       '<input type="checkbox" id="sr-only-unchanged"' + (onlyUnchanged ? " checked" : "") +
@@ -399,23 +437,143 @@ function srUpdateSelectionInfo() {
   if (btn) {
     btn.textContent = _srCreating ? "Wird erstellt …"
       : count === 1 ? "1 Rechnung in Bexio erstellen" : count + " Rechnungen in Bexio erstellen";
-    btn.disabled = _srCreating || count === 0;
+    btn.disabled = _srCreating || _srIssuing || count === 0;
+  }
+
+  // Entwürfe zum Stellen
+  var drafts = 0, draftsSelected = 0;
+  for (var d = 0; d < _srData.invoices.length; d++) {
+    if (!srIsDraft(_srData.invoices[d])) continue;
+    drafts++;
+    if (_srIssueSelected[_srData.invoices[d].id]) draftsSelected++;
+  }
+  var issueInfo = document.getElementById("sr-issue-info");
+  if (issueInfo) {
+    issueInfo.textContent = draftsSelected + " von " + drafts + (drafts === 1 ? " Entwurf" : " Entwürfen") + " ausgewählt";
+  }
+  var issueBtn = document.getElementById("sr-issue-btn");
+  if (issueBtn) {
+    issueBtn.textContent = _srIssuing ? "Wird gestellt …"
+      : draftsSelected === 1 ? "1 Entwurf stellen" : draftsSelected + " Entwürfe stellen";
+    issueBtn.disabled = _srCreating || _srIssuing || draftsSelected === 0;
   }
 }
 
 function srToggle(checkbox) {
-  _srSelected[checkbox.getAttribute("data-id")] = checkbox.checked;
+  var map = checkbox.getAttribute("data-mode") === "issue" ? _srIssueSelected : _srSelected;
+  map[checkbox.getAttribute("data-id")] = checkbox.checked;
   srUpdateSelectionInfo();
 }
 
+// Alle Entwürfe zum Stellen wählen oder abwählen.
+function srSelectDrafts(value) {
+  if (!_srData || _srCreating || _srIssuing) return;
+  for (var i = 0; i < _srData.invoices.length; i++) {
+    var inv = _srData.invoices[i];
+    _srIssueSelected[inv.id] = srIsDraft(inv) ? value : false;
+  }
+  var boxes = document.querySelectorAll(".sr-check-issue");
+  for (var j = 0; j < boxes.length; j++) {
+    boxes[j].checked = !!_srIssueSelected[boxes[j].getAttribute("data-id")];
+  }
+  srUpdateSelectionInfo();
+}
+
+// Stellt die gewählten Entwürfe in Bexio. Läuft wie das Erstellen in
+// Paketen. Der Server stellt nur Rechnungen, die über die
+// Serienrechnungen erstellt wurden und noch Entwurf sind.
+async function srIssueSelected() {
+  if (!_srData || _srCreating || _srIssuing) return;
+
+  var rows = [];
+  for (var i = 0; i < _srData.invoices.length; i++) {
+    var inv = _srData.invoices[i];
+    if (srIsDraft(inv) && _srIssueSelected[inv.id]) rows.push(inv);
+  }
+  if (rows.length === 0) return;
+
+  var question = (rows.length === 1 ? "1 Entwurf" : rows.length + " Entwürfe") +
+    " in Bexio stellen?\n\nDie Rechnungen werden damit verbucht und gelten als offen. Versendet wird nichts.";
+  if (!confirm(question)) return;
+
+  _srIssuing = true;
+  var issued = 0, already = 0, failed = 0;
+  var fatal = "";
+  srRender();
+
+  try {
+    var ctx = await srGetContext();
+    if (!ctx) return;
+
+    for (var start = 0; start < rows.length; start += SR_BATCH_SIZE) {
+      var batch = rows.slice(start, start + SR_BATCH_SIZE);
+      srShowMessage("Entwürfe werden in Bexio gestellt: " + start + " von " + rows.length +
+        " erledigt. Bitte das Fenster nicht schliessen …", false);
+
+      var ids = [];
+      for (var b = 0; b < batch.length; b++) ids.push(batch[b].already_created.id);
+
+      var resp = await fetch(SUPABASE_URL + "/functions/v1/bexio-recurring-issue", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": SUPABASE_ANON_KEY,
+          "Authorization": "Bearer " + ctx.accessToken,
+        },
+        body: JSON.stringify({ tenant_id: ctx.tenantId, invoice_ids: ids }),
+      });
+      var data = await resp.json().catch(function () { return {}; });
+      if (!resp.ok) {
+        fatal = data.error || ("Fehler (HTTP " + resp.status + ")");
+        break;
+      }
+
+      var results = data.results || [];
+      for (var r = 0; r < results.length; r++) {
+        var res = results[r];
+        var target = null;
+        for (var t = 0; t < batch.length; t++) {
+          if (String(batch[t].already_created.id) === String(res.invoice_id)) target = batch[t];
+        }
+        if (!target) continue;
+        target.issue_error = "";
+        if (res.status === "issued" || res.status === "already") {
+          target.already_created.status_id = res.status_id;
+          target.already_created.status = res.status_label || "Gestellt";
+          if (res.document_nr) target.already_created.document_nr = res.document_nr;
+          target.just_issued = res.status === "issued";
+          _srIssueSelected[target.id] = false;
+          if (res.status === "issued") issued++; else already++;
+        } else {
+          target.issue_error = res.error || "Unbekannter Fehler";
+          failed++;
+        }
+      }
+      srRender();
+    }
+  } catch (err) {
+    console.error("[srIssueSelected] exception:", err);
+    fatal = "Netzwerkfehler: " + err.message;
+  } finally {
+    _srIssuing = false;
+    srRender();
+  }
+
+  var parts = [issued + (issued === 1 ? " Entwurf" : " Entwürfe") + " in Bexio gestellt."];
+  if (already > 0) parts.push(already + " waren bereits gestellt.");
+  if (failed > 0) parts.push(failed + " konnten nicht gestellt werden (siehe rote Markierung in der Liste).");
+  if (fatal) parts.push("Abgebrochen: " + fatal + " Bereits gestellte Rechnungen bleiben gestellt.");
+  srShowMessage(parts.join(" "), failed > 0 || !!fatal);
+}
+
 function srApplySelection(fn) {
-  if (!_srData || _srCreating) return;
+  if (!_srData || _srCreating || _srIssuing) return;
   for (var i = 0; i < _srData.invoices.length; i++) {
     var inv = _srData.invoices[i];
     // Bereits erstellte Rechnungen sind nie wählbar.
     _srSelected[inv.id] = inv.already_created || inv.date_error ? false : fn(inv);
   }
-  var boxes = document.querySelectorAll(".sr-check");
+  var boxes = document.querySelectorAll(".sr-check:not(.sr-check-issue)");
   for (var j = 0; j < boxes.length; j++) {
     boxes[j].checked = !!_srSelected[boxes[j].getAttribute("data-id")];
   }
@@ -461,7 +619,7 @@ function srFindInvoice(id) {
 // erstellten Rechnungen bestehen; ein erneuter Klick erstellt nur die
 // fehlenden (Doppel-Schutz auf dem Server).
 async function srCreateSelected() {
-  if (!_srData || _srCreating) return;
+  if (!_srData || _srCreating || _srIssuing) return;
 
   var ids = [];
   for (var i = 0; i < _srData.invoices.length; i++) {
@@ -521,7 +679,9 @@ async function srCreateSelected() {
         if (!target) continue;
         target.create_error = "";
         if (res.status === "created" || res.status === "exists") {
-          target.already_created = { id: res.new_id, document_nr: res.new_document_nr, status: "Entwurf" };
+          target.already_created = {
+            id: res.new_id, document_nr: res.new_document_nr, status_id: SR_STATUS_DRAFT, status: "Entwurf",
+          };
           target.just_created = res.status === "created";
           _srSelected[target.id] = false;
           if (res.status === "created") {
@@ -571,7 +731,7 @@ async function loadRecurringPreview() {
   var dueDate = document.getElementById("sr-due-date").value;
   var btn = document.getElementById("sr-load-btn");
 
-  if (_srCreating) return;
+  if (_srCreating || _srIssuing) return;
   if (!sourceFrom || !sourceTo || !targetMonth) {
     srShowMessage("Bitte Von-Datum, Bis-Datum und Zielmonat wählen.", true);
     return;
@@ -641,6 +801,7 @@ async function loadRecurringPreview() {
     // Mehrere Vorlagemonate → pro Rechnung anzeigen, welcher Monat zu welchem wird.
     _srData.multi_month = data.source_from.slice(0, 7) !== data.source_to.slice(0, 7);
     _srSelected = {};
+    _srIssueSelected = {};
     for (var k = 0; k < data.invoices.length; k++) {
       _srSelected[data.invoices[k].id] = !data.invoices[k].already_created && !data.invoices[k].date_error;
     }
