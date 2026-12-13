@@ -340,7 +340,7 @@ async function connectBexio() {
     if (!resp.ok) {
       var errBody = await resp.text();
       console.error("[connectBexio] response not ok", resp.status, errBody);
-      alert("Fehler beim Verbinden mit Bexio (" + resp.status + "): " + errBody);
+      alert("Fehler beim Verbinden mit Bexio: " + serverErrorText(errBody, resp.status));
       return;
     }
 
@@ -480,7 +480,7 @@ async function saveRevenueAccountPreference() {
 
     if (!resp.ok) {
       var errBody = await resp.text();
-      alert("Speichern fehlgeschlagen (" + resp.status + "): " + errBody);
+      alert("Speichern fehlgeschlagen: " + serverErrorText(errBody, resp.status));
       return;
     }
 
@@ -541,6 +541,17 @@ function renderSubscriptionCard(tenant, planRaw, isActive) {
       : "";
 
     infoEl.innerHTML = rows + featuresList + cancelNote;
+
+    // Aktiver Plan ohne Stripe-Kunde: Das Abo wurde von Hand
+    // freigeschaltet, nicht über den Checkout. Rechnungen und das
+    // Stripe-Portal gibt es dafür nicht — statt Knöpfen, die nur einen
+    // Fehler bringen, ein Hinweis.
+    if (!tenant.stripe_customer_id) {
+      infoEl.innerHTML += '<p class="help-text" style="margin-top: 10px;">' +
+        "Dieses Abo wurde ohne Online-Zahlung freigeschaltet. Für Änderungen oder Fragen zur Abrechnung: " +
+        '<a href="mailto:info@whatsbill.ch">info@whatsbill.ch</a>.</p>';
+      return;
+    }
 
     var invoicesBtn = document.createElement("button");
     invoicesBtn.className = "btn btn-outline";
@@ -641,7 +652,7 @@ async function upgradeSubscription(plan) {
     if (!resp.ok) {
       var errTxt = await resp.text();
       console.error("[upgradeSubscription] not ok:", resp.status, errTxt);
-      alert("Fehler beim Upgrade (" + resp.status + "): " + errTxt);
+      alert("Fehler beim Upgrade: " + serverErrorText(errTxt, resp.status));
       return;
     }
 
@@ -702,7 +713,7 @@ async function openBillingPortal() {
 
     if (!resp.ok) {
       var errTxt = await resp.text();
-      alert("Fehler (" + resp.status + "): " + errTxt);
+      alert(serverErrorText(errTxt, resp.status));
       return;
     }
 
@@ -876,7 +887,7 @@ async function deleteAccount() {
     if (!resp.ok) {
       var errBody = await resp.text();
       console.error("[deleteAccount] not ok:", resp.status, errBody);
-      alert("Löschung fehlgeschlagen (" + resp.status + "): " + errBody);
+      alert("Löschung fehlgeschlagen: " + serverErrorText(errBody, resp.status));
       if (btn) { btn.disabled = false; btn.textContent = "Konto unwiderruflich löschen"; }
       return;
     }
@@ -891,6 +902,17 @@ async function deleteAccount() {
   // by login.html to show the "Konto gelöscht" banner.
   try { await supabase.auth.signOut(); } catch (_e) { /* ignore — auth user is gone anyway */ }
   window.location.href = "login.html#deleted";
+}
+
+// Edge Functions antworten bei Fehlern mit {"error":"…"}. Für Meldungen
+// an den User nur den Text zeigen, nicht das rohe JSON.
+function serverErrorText(body, status) {
+  try {
+    var parsed = JSON.parse(body);
+    if (parsed && typeof parsed.error === "string" && parsed.error) return parsed.error;
+  } catch (_) { /* kein JSON → unten */ }
+  var text = String(body || "").trim();
+  return text && text.length < 300 ? text : "Unerwarteter Fehler (" + status + ").";
 }
 
 // ----- Helpers used by renderSubscriptionCard -----

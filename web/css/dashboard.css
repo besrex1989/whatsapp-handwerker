@@ -1,0 +1,65 @@
+/* Dashboard — Korrekturen für schmale Bildschirme.
+   Eigene Datei, weil css/style.css ein Jahr lang immutable gecacht wird
+   (vercel.json). Bei Änderungen das ?v= in dashboard.html hochzählen. */
+
+/* Grid-Spalten dürfen schmaler werden als ihr Inhalt. Ohne minmax(0, …)
+   bestimmt der breiteste Inhalt (z. B. das Erlöskonto-Dropdown mit langen
+   Kontonamen) die Spaltenbreite und die Seite wird auf dem Handy breiter
+   als der Bildschirm. */
+.dashboard-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dashboard-grid > .dash-card {
+  min-width: 0;
+}
+
+/* Das Dropdown nimmt die Breite der Karte, nicht die des längsten Eintrags. */
+.account-select-row select {
+  min-width: 0;
+  max-width: 100%;
+  flex: 1 1 200px;
+}
+
+/* Beschriftung bleibt auf einer Zeile («E-Mail» nicht trennen). */
+.dash-row .label {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Lange Werte (E-Mail, Namen) umbrechen statt die Karte zu sprengen. */
+.dash-row .value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Navigation: lange E-Mail kürzen statt «Abmelden» aus dem Bild zu schieben. */
+.navbar .nav-links {
+  min-width: 0;
+}
+
+.navbar .user-email {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.navbar .logout-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .dashboard-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .navbar .nav-container {
+    gap: 12px;
+  }
+
+  .navbar .nav-links {
+    gap: 12px;
+  }
+}
