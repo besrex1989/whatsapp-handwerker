@@ -194,6 +194,11 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
   Endpunkts in Stripe, nicht nach `apiVersion` im Code. Felder, die
   zwischen den Versionen umgezogen sind (Periodenende, Abo und Preis einer
   Rechnung), nur über `_shared/stripe-shapes.ts` lesen.
+- Webhook-Ziele können «Thin»-Ereignisse liefern (`type: "v1.invoice.paid"`,
+  kein `data.object`, nur `related_object`). `stripe-webhook` normalisiert
+  das über `normalizeEvent` und lädt das Objekt über die API nach. Der
+  Schlüssel braucht dafür Lesezugriff auf Checkout Sessions, Abos und
+  Rechnungen.
 - `stripe-checkout` legt die Session mit `managed_payments[enabled]=false`
   an (API-Version `2025-03-31.basil` nur für diesen Aufruf): Verkäuferin
   bleibt die Haus der Finanzen GmbH, nicht Stripe/Link als Merchant of

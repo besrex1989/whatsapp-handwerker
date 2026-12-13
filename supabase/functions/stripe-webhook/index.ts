@@ -10,7 +10,13 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 // Deno 2.x runtime that Supabase Edge uses, causing the worker to crash
 // after each event and leaving tenants stuck on stale plan values.
 import Stripe from "https://esm.sh/stripe@18.5.0?target=denonext";
-import { invoiceFirstPriceId, invoiceSubscriptionId, subscriptionPeriodEnd } from "../_shared/stripe-shapes.ts";
+import {
+  invoiceFirstPriceId,
+  invoiceSubscriptionId,
+  normalizeEvent,
+  relatedKind,
+  subscriptionPeriodEnd,
+} from "../_shared/stripe-shapes.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -56,9 +62,33 @@ serve(async (req) => {
   );
 
   try {
-    switch (event.type) {
+    // Snapshot- und Thin-Ereignisse gleich behandeln (siehe
+    // _shared/stripe-shapes.ts). Bei Thin-Ereignissen fehlt das Objekt und
+    // wird über die API nachgeladen.
+    const info = normalizeEvent(event);
+    // deno-lint-ignore no-explicit-any
+    let object: any = info.object;
+    if (!object && info.related) {
+      const kind = relatedKind(info.related);
+      if (kind === "checkout_session") {
+        object = await stripe.checkout.sessions.retrieve(info.related.id);
+      } else if (kind === "subscription") {
+        object = await stripe.subscriptions.retrieve(info.related.id);
+      } else if (kind === "invoice") {
+        object = await stripe.invoices.retrieve(info.related.id);
+      }
+    }
+    if (!object) {
+      console.warn(`[stripe-webhook] ${event.type}: kein Objekt im Ereignis und keines nachladbar – ignoriert`);
+      return new Response(JSON.stringify({ received: true, ignored: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    switch (info.type) {
       case "checkout.session.completed": {
-        const session = event.data.object as Stripe.Checkout.Session;
+        const session = object as Stripe.Checkout.Session;
         const tenantId = session.metadata?.tenant_id;
 
         if (!tenantId) {
@@ -72,22 +102,52 @@ serve(async (req) => {
         const paymentOk = session.payment_status === "paid"
           || session.payment_status === "no_payment_required";
 
+        const checkoutUpdate: Record<string, unknown> = {
+          stripe_customer_id: session.customer,
+          stripe_subscription_id: session.subscription,
+          plan: paymentOk ? "active" : "pending",
+          is_active: paymentOk,
+          updated_at: new Date().toISOString(),
+        };
+
+        // Plan (monatlich/jährlich) und Abrechnungsdaten gleich mitsetzen.
+        // Sonst hängt das Dashboard davon ab, dass invoice.paid NACH diesem
+        // Ereignis eintrifft — die Reihenfolge ist bei Stripe nicht
+        // garantiert, und vor diesem Ereignis kennt der Tenant weder Abo-
+        // noch Kundennummer, invoice.paid findet ihn also nicht.
+        const checkoutSubId = typeof session.subscription === "string"
+          ? session.subscription
+          : (session.subscription as any)?.id;
+        if (paymentOk && checkoutSubId) {
+          try {
+            const sub = await stripe.subscriptions.retrieve(checkoutSubId);
+            const subPriceId = sub.items?.data?.[0]?.price?.id;
+            if (subPriceId && PRICE_TO_PLAN[subPriceId]) checkoutUpdate.plan = PRICE_TO_PLAN[subPriceId];
+            if (sub.start_date) {
+              checkoutUpdate.subscription_started_at = new Date(sub.start_date * 1000).toISOString();
+            }
+            const subPeriodEnd = subscriptionPeriodEnd(sub);
+            if (subPeriodEnd) {
+              checkoutUpdate.subscription_renews_at = new Date(subPeriodEnd * 1000).toISOString();
+            }
+            checkoutUpdate.subscription_cancel_at_period_end = !!sub.cancel_at_period_end;
+          } catch (subErr) {
+            // Der Tenant wird trotzdem aktiviert; Details liefert ein
+            // späteres subscription.updated / invoice.paid nach.
+            console.error("[stripe-webhook] Abo nach Checkout nicht lesbar:", subErr);
+          }
+        }
+
         await supabase
           .from("tenants")
-          .update({
-            stripe_customer_id: session.customer,
-            stripe_subscription_id: session.subscription,
-            plan: paymentOk ? "active" : "pending",
-            is_active: paymentOk,
-            updated_at: new Date().toISOString(),
-          })
+          .update(checkoutUpdate)
           .eq("id", tenantId);
         break;
       }
 
       case "customer.subscription.created":
       case "customer.subscription.updated": {
-        const sub = event.data.object as Stripe.Subscription;
+        const sub = object as Stripe.Subscription;
 
         // Map Stripe subscription statuses to our internal plan values.
         // "incomplete" is deliberately NOT mapped: it means the first
@@ -157,7 +217,7 @@ serve(async (req) => {
       // event (which can arrive out of order).
       case "invoice.payment_succeeded":
       case "invoice.paid": {
-        const invoice = event.data.object as Stripe.Invoice;
+        const invoice = object as Stripe.Invoice;
         const subscriptionId = invoiceSubscriptionId(invoice);
         if (!subscriptionId) break;
 
@@ -205,7 +265,7 @@ serve(async (req) => {
       // the subscription into past_due/unpaid (i.e. retries exhausted).
       // A single failed charge attempt may still be retried.
       case "invoice.payment_failed": {
-        const invoice = event.data.object as Stripe.Invoice;
+        const invoice = object as Stripe.Invoice;
         const subscriptionId = invoiceSubscriptionId(invoice);
         if (!subscriptionId) break;
 
@@ -224,7 +284,7 @@ serve(async (req) => {
       }
 
       case "customer.subscription.deleted": {
-        const sub = event.data.object as Stripe.Subscription;
+        const sub = object as Stripe.Subscription;
         await supabase
           .from("tenants")
           .update({
