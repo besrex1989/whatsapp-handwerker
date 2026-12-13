@@ -190,6 +190,14 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
 - Webhook-Events, die wir handlen: `checkout.session.completed`,
   `customer.subscription.updated`, `customer.subscription.deleted`,
   `invoice.paid`, `invoice.payment_failed`.
+- Die Form der Webhook-Ereignisse richtet sich nach der API-Version des
+  Endpunkts in Stripe, nicht nach `apiVersion` im Code. Felder, die
+  zwischen den Versionen umgezogen sind (Periodenende, Abo und Preis einer
+  Rechnung), nur über `_shared/stripe-shapes.ts` lesen.
+- `stripe-checkout` legt die Session mit `managed_payments[enabled]=false`
+  an (API-Version `2025-03-31.basil` nur für diesen Aufruf): Verkäuferin
+  bleibt die Haus der Finanzen GmbH, nicht Stripe/Link als Merchant of
+  Record. Nicht entfernen, solange AGB und Impressum das so sagen.
 
 ### Startseite (Marketing)
 - `web/index.html` nutzt eigene Dateien: `web/css/landing.css` und
