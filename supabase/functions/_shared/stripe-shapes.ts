@@ -46,3 +46,46 @@ export function invoiceFirstPriceId(invoice: any): string | null {
   if (!line) return null;
   return idOf(line.price) || idOf(line.pricing?.price_details?.price) || null;
 }
+
+// ---------- Ereignis-Formen ----------
+//
+// Ein Webhook-Ziel in Stripe liefert je nach Einstellung
+//   - «Snapshot»-Ereignisse: type "invoice.paid", das Objekt steckt in
+//     data.object (klassische Form), oder
+//   - «Thin»-Ereignisse: type "v1.invoice.paid", KEIN data.object, nur ein
+//     Verweis in related_object { id, type, url }. Das Objekt muss über
+//     die API nachgeladen werden.
+// Im neuen Stripe-Konto kam die Thin-Form an; der Webhook erkannte den Typ
+// nicht und tat nichts (Zahlung durch, Plan blieb «Trial»).
+
+export interface NormalizedEvent {
+  // Typ ohne Präfix, z. B. "invoice.paid".
+  type: string;
+  // Objekt, falls im Ereignis enthalten (Snapshot), sonst null.
+  object: any | null;
+  // Verweis aufs Objekt (Thin), sonst null.
+  related: { id: string; type: string } | null;
+}
+
+export function normalizeEvent(event: any): NormalizedEvent {
+  const rawType = String(event?.type || "");
+  const type = rawType.indexOf("v1.") === 0 ? rawType.slice(3) : rawType;
+  const object = event?.data?.object && typeof event.data.object === "object" ? event.data.object : null;
+  const rel = event?.related_object;
+  const related = !object && rel && typeof rel.id === "string" && rel.id
+    ? { id: rel.id, type: String(rel.type || "") }
+    : null;
+  return { type, object, related };
+}
+
+// Welche Art Objekt hinter einem Verweis steckt. Zuerst nach dem
+// ID-Präfix (stabil), dann nach dem von Stripe genannten Typ.
+export function relatedKind(related: { id: string; type: string }): "checkout_session" | "subscription" | "invoice" | null {
+  if (related.id.indexOf("cs_") === 0) return "checkout_session";
+  if (related.id.indexOf("sub_") === 0) return "subscription";
+  if (related.id.indexOf("in_") === 0) return "invoice";
+  if (related.type === "checkout.session") return "checkout_session";
+  if (related.type === "subscription") return "subscription";
+  if (related.type === "invoice") return "invoice";
+  return null;
+}

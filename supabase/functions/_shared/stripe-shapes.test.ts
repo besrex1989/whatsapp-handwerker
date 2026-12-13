@@ -3,7 +3,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { invoiceFirstPriceId, invoiceSubscriptionId, subscriptionPeriodEnd } from "./stripe-shapes.ts";
+import {
+  invoiceFirstPriceId,
+  invoiceSubscriptionId,
+  normalizeEvent,
+  relatedKind,
+  subscriptionPeriodEnd,
+} from "./stripe-shapes.ts";
 
 test("Abo-Periodenende: alte und neue Form", () => {
   assert.equal(subscriptionPeriodEnd({ current_period_end: 1800000000 }), 1800000000);
@@ -32,4 +38,37 @@ test("Preis der ersten Rechnungszeile: alte und neue Form", () => {
   assert.equal(invoiceFirstPriceId({ lines: { data: [] } }), null);
   assert.equal(invoiceFirstPriceId({ lines: { data: [{}] } }), null);
   assert.equal(invoiceFirstPriceId({}), null);
+});
+
+test("Ereignis: Snapshot-Form", () => {
+  const e = normalizeEvent({ id: "evt_1", object: "event", type: "invoice.paid", data: { object: { id: "in_1", object: "invoice" } } });
+  assert.equal(e.type, "invoice.paid");
+  assert.equal(e.object.id, "in_1");
+  assert.equal(e.related, null);
+});
+
+test("Ereignis: Thin-Form mit v1.-Präfix und Verweis", () => {
+  const e = normalizeEvent({
+    id: "evt_2", object: "v2.core.event", type: "v1.checkout.session.completed",
+    related_object: { id: "cs_live_abc", type: "checkout.session", url: "/v1/checkout/sessions/cs_live_abc" },
+  });
+  assert.equal(e.type, "checkout.session.completed");
+  assert.equal(e.object, null);
+  assert.deepEqual(e.related, { id: "cs_live_abc", type: "checkout.session" });
+
+  assert.equal(normalizeEvent({ type: "v1.customer.subscription.deleted", related_object: { id: "sub_1", type: "subscription" } }).type, "customer.subscription.deleted");
+  // weder Objekt noch Verweis
+  assert.deepEqual(normalizeEvent({ type: "v1.invoice.paid" }), { type: "invoice.paid", object: null, related: null });
+  assert.deepEqual(normalizeEvent(null), { type: "", object: null, related: null });
+});
+
+test("Verweis: Art des Objekts", () => {
+  assert.equal(relatedKind({ id: "cs_live_1", type: "checkout.session" }), "checkout_session");
+  assert.equal(relatedKind({ id: "sub_1", type: "subscription" }), "subscription");
+  assert.equal(relatedKind({ id: "in_1", type: "invoice" }), "invoice");
+  // ID-Präfix genügt, Typ unbekannt
+  assert.equal(relatedKind({ id: "in_1", type: "" }), "invoice");
+  // unbekanntes Präfix, Typ hilft
+  assert.equal(relatedKind({ id: "x_1", type: "checkout.session" }), "checkout_session");
+  assert.equal(relatedKind({ id: "cus_1", type: "customer" }), null);
 });
