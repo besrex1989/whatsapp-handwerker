@@ -201,6 +201,14 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
 - Texte nur mit Funktionen, die es wirklich gibt. Der Chat im Telefon ist
   als Beispiel gekennzeichnet.
 
+### Dashboard
+- `web/css/dashboard.css` enthält Dashboard-eigene Regeln (v. a. für schmale
+  Bildschirme) und wird nach `style.css` geladen. `dashboard.html` lädt
+  `dashboard.css` und `js/dashboard.js` mit `?v=`; bei jeder Änderung
+  hochzählen (immutable Cache).
+- Fehlermeldungen aus Edge Functions über `serverErrorText(body, status)`
+  anzeigen, nie das rohe JSON.
+
 ### Frontend-Code-Stil
 - **Vanilla JS ohne Build**. Keine `import`-Statements. Globale
   Funktionen/Variablen. Scripts werden per `<script>` im HTML in
