@@ -152,7 +152,10 @@ async function handleLogin(e) {
   });
 
   if (result.error) {
-    errorEl.textContent = "Login fehlgeschlagen: " + result.error.message;
+    var loginMsg = String(result.error.message || "");
+    errorEl.textContent = loginMsg.toLowerCase().indexOf("invalid login credentials") >= 0
+      ? "E-Mail oder Passwort stimmt nicht. Passwort vergessen? Nutze den Link unter dem Formular."
+      : "Login fehlgeschlagen: " + loginMsg;
     errorEl.style.display = "block";
     btn.textContent = "Anmelden";
     btn.disabled = false;
@@ -282,10 +285,43 @@ async function handleRegister(e) {
     return;
   }
 
-  successEl.textContent = "Konto erstellt! Du kannst dich jetzt anmelden.";
-  successEl.style.display = "block";
   btn.textContent = "Kostenlos registrieren";
   btn.disabled = false;
+
+  var user = result.data ? result.data.user : null;
+  var session = result.data ? result.data.session : null;
+
+  // Für diese E-Mail gibt es schon ein bestätigtes Konto. Supabase meldet
+  // das absichtlich nicht als Fehler, verschickt aber kein Mail und ändert
+  // das Passwort nicht; erkennbar ist es an der leeren identities-Liste.
+  // Ohne diesen Hinweis wartet der User vergeblich auf ein Mail.
+  // (Bewusster Entscheid des Betreibers: Die Seite verrät damit, dass die
+  // Adresse registriert ist.)
+  if (user && Array.isArray(user.identities) && user.identities.length === 0) {
+    errorEl.textContent = "Für diese E-Mail gibt es bereits ein Konto. Bitte melde dich an " +
+      "oder setze dein Passwort über «Passwort vergessen?» zurück.";
+    errorEl.style.display = "block";
+    var loginEmail = document.getElementById("login-email");
+    if (loginEmail) loginEmail.value = email;
+    var forgotEmail = document.getElementById("forgot-email");
+    if (forgotEmail) forgotEmail.value = email;
+    return;
+  }
+
+  // E-Mail-Bestätigung nötig (Normalfall): Es gibt noch keine Session.
+  // Auf dieser Meldung stehen bleiben, damit sie gelesen wird.
+  if (!session) {
+    successEl.textContent = "Fast geschafft: Wir haben ein Mail an " + email + " geschickt. " +
+      "Bitte bestätige deine Adresse über den Link darin, danach kannst du dich anmelden. " +
+      "Kein Mail erhalten? Schau im Spam-Ordner nach.";
+    successEl.style.display = "block";
+    var loginEmailEl = document.getElementById("login-email");
+    if (loginEmailEl) loginEmailEl.value = email;
+    return;
+  }
+
+  successEl.textContent = "Konto erstellt! Du kannst dich jetzt anmelden.";
+  successEl.style.display = "block";
 
   // Auto-redirect after 2 seconds
   setTimeout(function () {

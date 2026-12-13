@@ -201,6 +201,15 @@ Frontend-Code während des Deploy-Fensters nicht bricht.
 - Texte nur mit Funktionen, die es wirklich gibt. Der Chat im Telefon ist
   als Beispiel gekennzeichnet.
 
+### Registrierung / Login
+- `signUp` mit einer schon bestätigten E-Mail liefert bei Supabase KEINEN
+  Fehler (kein Mail, Passwort unverändert), nur `user.identities = []`.
+  `handleRegister` zeigt dafür «Für diese E-Mail gibt es bereits ein
+  Konto» (Entscheid des Betreibers, obwohl es die Registrierung verrät).
+- Ohne Session nach `signUp` ist die E-Mail-Bestätigung offen → Hinweis auf
+  das Mail, kein automatischer Wechsel zum Login.
+- `login.html` lädt `js/auth.js?v=`; bei Änderungen an `auth.js` hochzählen.
+
 ### Dashboard
 - `web/css/dashboard.css` enthält Dashboard-eigene Regeln (v. a. für schmale
   Bildschirme) und wird nach `style.css` geladen. `dashboard.html` lädt
