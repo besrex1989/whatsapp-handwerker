@@ -458,7 +458,10 @@ body.lp {
   .lp-wrap { padding: 0 20px; }
   .lp-nav-inner { height: 60px; gap: 12px; }
   .lp-logo { font-size: 20px; }
-  .lp-nav-cta .lp-btn-ghost { display: none; }
+  /* Login bleibt auch auf dem Handy sichtbar (bestehende Kunden), beide
+     Knöpfe dafür kompakter. */
+  .lp-nav-cta { gap: 8px; }
+  .lp-nav-cta .lp-btn { padding: 8px 12px; font-size: 13px; white-space: nowrap; }
   .lp-hero-actions .lp-btn { width: 100%; }
   .lp-bento { grid-template-columns: 1fr; }
   .lp-card-wide, .lp-card-row { grid-column: auto; }
