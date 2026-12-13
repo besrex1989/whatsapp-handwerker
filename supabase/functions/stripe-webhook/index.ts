@@ -10,6 +10,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.0";
 // Deno 2.x runtime that Supabase Edge uses, causing the worker to crash
 // after each event and leaving tenants stuck on stale plan values.
 import Stripe from "https://esm.sh/stripe@18.5.0?target=denonext";
+import { invoiceFirstPriceId, invoiceSubscriptionId, subscriptionPeriodEnd } from "../_shared/stripe-shapes.ts";
 
 const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   apiVersion: "2024-06-20",
@@ -114,9 +115,10 @@ serve(async (req) => {
         const startedAt = sub.start_date
           ? new Date(sub.start_date * 1000).toISOString()
           : null;
-        const renewsAt = (sub as any).current_period_end
-          ? new Date((sub as any).current_period_end * 1000).toISOString()
-          : null;
+        // Je nach API-Version des Webhook-Endpunkts steht das Periodenende
+        // am Abo oder an dessen Positionen (siehe _shared/stripe-shapes.ts).
+        const periodEnd = subscriptionPeriodEnd(sub);
+        const renewsAt = periodEnd ? new Date(periodEnd * 1000).toISOString() : null;
         const cancelAtPeriodEnd = !!sub.cancel_at_period_end;
 
         const update: Record<string, unknown> = {
@@ -156,10 +158,10 @@ serve(async (req) => {
       case "invoice.payment_succeeded":
       case "invoice.paid": {
         const invoice = event.data.object as Stripe.Invoice;
-        const subscriptionId = (invoice as any).subscription as string | null;
+        const subscriptionId = invoiceSubscriptionId(invoice);
         if (!subscriptionId) break;
 
-        const priceId = invoice.lines?.data?.[0]?.price?.id;
+        const priceId = invoiceFirstPriceId(invoice);
         const planLabel = priceId && PRICE_TO_PLAN[priceId]
           ? PRICE_TO_PLAN[priceId]
           : "active";
@@ -204,7 +206,7 @@ serve(async (req) => {
       // A single failed charge attempt may still be retried.
       case "invoice.payment_failed": {
         const invoice = event.data.object as Stripe.Invoice;
-        const subscriptionId = (invoice as any).subscription as string | null;
+        const subscriptionId = invoiceSubscriptionId(invoice);
         if (!subscriptionId) break;
 
         const sub = await stripe.subscriptions.retrieve(subscriptionId);

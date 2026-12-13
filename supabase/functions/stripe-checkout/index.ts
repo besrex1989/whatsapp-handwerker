@@ -27,6 +27,11 @@ const stripe = new Stripe(Deno.env.get("STRIPE_SECRET_KEY")!, {
   httpClient: Stripe.createFetchHttpClient(),
 });
 
+// Nur für das Anlegen der Checkout-Session: älteste API-Version, die den
+// Parameter managed_payments kennt. Die übrigen Aufrufe bleiben auf der
+// Version des Clients oben.
+const CHECKOUT_API_VERSION = "2025-03-31.basil";
+
 serve(async (req) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { status: 200, headers: CORS_HEADERS });
@@ -65,6 +70,16 @@ serve(async (req) => {
     // Re-use an existing Stripe customer if we already created one for this
     // tenant, otherwise let Checkout create one via customer_email.
     const checkoutArgs: Stripe.Checkout.SessionCreateParams = {
+      // Managed Payments AUS: Bei Managed Payments wäre Stripe/Link der
+      // Verkäufer (Merchant of Record), würde die Belege verschicken und
+      // die MWST abrechnen. Anbieterin von WhatsBill ist laut AGB und
+      // Impressum die Haus der Finanzen GmbH; sie bleibt Verkäuferin.
+      // Ist Managed Payments im Stripe-Konto aktiviert, würde die Session
+      // es sonst verwenden und mit unserer API-Version scheitern
+      // ("Managed Payments is not supported on API version 2024-06-20").
+      // Der Parameter existiert erst ab 2025-03-31.basil → CHECKOUT_API_VERSION.
+      // deno-lint-ignore no-explicit-any
+      ...({ managed_payments: { enabled: false } } as any),
       mode: "subscription",
       line_items: [{ price: priceId, quantity: 1 }],
       success_url,
@@ -84,7 +99,9 @@ serve(async (req) => {
       checkoutArgs.customer_email = tenant.email;
     }
 
-    const session = await stripe.checkout.sessions.create(checkoutArgs);
+    const session = await stripe.checkout.sessions.create(checkoutArgs, {
+      apiVersion: CHECKOUT_API_VERSION,
+    });
 
     return new Response(JSON.stringify({ url: session.url }), {
       status: 200,
@@ -92,7 +109,7 @@ serve(async (req) => {
     });
   } catch (err) {
     console.error("[stripe-checkout] Error:", err);
-    return jsonError("Interner Fehler: " + (err?.message || String(err)), 500);
+    return jsonError("Interner Fehler: " + ((err as Error)?.message || String(err)), 500);
   }
 });
 
